@@ -3,6 +3,8 @@
 __pycache__/
 *.pyc
 dist/
+.standalone/
+.standalone-backup-*/
 wheels/
 settings.yaml
 web.yaml

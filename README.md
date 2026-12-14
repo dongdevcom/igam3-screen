@@ -2,6 +2,8 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
+**[Proxmox LXC and Uptime Kuma](docs/proxmox-lxc.md)** — Run `bash install.sh --standalone` in a dedicated source directory, then use `./igam3-screen kuma URL` or enter a public status page URL in the web panel. The default serial port is `/dev/ttyACM0`.
+
 Manager for the **3.5" screen built into the iGam3 M1** (Edge AI node) on **Ubuntu**, with an experimental
 **Windows** version: system dashboard, fixed picture, QR code or text console, plus a web control panel that also works
 from a phone.

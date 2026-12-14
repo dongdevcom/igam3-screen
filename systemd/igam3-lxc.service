@@ -1,0 +1,14 @@
+[Unit]
+Description=iGam3 standalone screen for LXC
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/igam3-lxc
+ExecStart=/opt/igam3-lxc/igam3-screen start
+ExecStop=/opt/igam3-lxc/igam3-screen stop
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

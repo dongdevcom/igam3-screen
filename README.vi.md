@@ -2,6 +2,8 @@
 
 [English](README.md) · **Tiếng Việt**
 
+**[Proxmox LXC và Uptime Kuma](docs/proxmox-lxc.md)** — Cài bằng `bash install.sh --standalone` và nhập URL trang trạng thái công khai trong Web Panel hoặc chạy `./igam3-screen kuma URL`.
+
 Quản lý **màn hình 3.5" gắn trên máy iGam3 M1** (Edge AI node) khi cài **Ubuntu**, và thử nghiệm trên **Windows**:
 bảng thông số máy, ảnh cố định, mã QR, dòng lệnh, cùng giao diện quản lý trên trình duyệt (dùng được cả từ điện thoại).
 

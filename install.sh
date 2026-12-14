@@ -8,6 +8,22 @@
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${1:-} == --standalone ]]; then
+    cd "$SRC"
+    shift
+    port=/dev/ttyACM0
+    if [[ ${1:-} == --port ]]; then port=${2:?Missing port}; shift 2; fi
+    [[ $# == 0 && $port == /dev/* ]] || { echo "Usage: bash install.sh --standalone [--port /dev/ttyACM0]" >&2; exit 2; }
+    if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
+    .venv/bin/python -m pip install -r requirements.txt
+    chmod +x igam3-screen
+    mkdir -p -m 700 .standalone
+    if [[ ! -f .standalone/original.yaml ]]; then cp app/config.yaml .standalone/original.yaml; fi
+    ./igam3-screen init --port "$port"
+    if [[ ! -r $port || ! -w $port ]]; then echo "Check LXC passthrough / dialout: $port" >&2; fi
+    echo "Standalone ready. Run ./igam3-screen start"
+    exit 0
+fi
 DEST="$HOME/igam3-screen"
 INIT_ARGS=()
 ROOT_SETUP=1

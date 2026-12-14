@@ -140,6 +140,14 @@ def do_action(data):
     """(ok, message) for one change requested by the page"""
     action = data.get("action")
     text = lambda key: str(data.get(key) or "")
+    if action == "kuma":
+        args = ["kuma", text("url"), "--layout", text("layout"),
+                "--interval", text("interval"), "--seconds", text("seconds")]
+        if data.get("test"):
+            args.append("--test")
+        if data.get("rotate"):
+            args.append("--rotate")
+        return run_cli(*args)
     if action == "mode" and data.get("mode") in core.MODES:
         return run_cli("mode", data["mode"])
     if action == "power":

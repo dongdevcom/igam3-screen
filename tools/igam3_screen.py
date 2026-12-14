@@ -41,7 +41,10 @@ SETTINGS = ROOT / "settings.yaml"
 WEB_CONFIG = ROOT / "web.yaml"
 TELEGRAM = ROOT / "telegram.yaml"  # bot token and chat: readable by the user only
 IMAGES = ROOT / "images"
-RUNTIME = runtime_dir()
+STANDALONE = LINUX and (ROOT / ".standalone").is_dir()
+if STANDALONE:
+    os.environ["IGAM3_STANDALONE"] = "1"
+RUNTIME = ROOT / ".standalone" if STANDALONE else runtime_dir()
 PREVIEW = RUNTIME / "screen.png"
 SERVICE = "igam3-screen.service"
 WEB_SERVICE = "igam3-screen-web.service"
@@ -50,7 +53,7 @@ UNIT_DIR = Path.home() / ".config" / "systemd" / "user"
 BIN_LINK = Path.home() / ".local" / "bin" / "igam3-screen"
 DESKTOP_FILE = Path.home() / ".local" / "share" / "applications" / "igam3-screen.desktop"
 USB_VID, USB_PID = 0x1A86, 0x5722
-MODES = {"stats": ("bảng thông số", "dashboard"), "clock": ("đồng hồ", "clock"), "vietnam": ("Vietnam Theme", "Vietnam Theme"),
+MODES = {"kuma": ("Uptime Kuma", "Uptime Kuma"), "stats": ("bảng thông số", "dashboard"), "clock": ("đồng hồ", "clock"), "vietnam": ("Vietnam Theme", "Vietnam Theme"),
          "image": ("ảnh cố định", "picture"),
          "console": ("dòng lệnh", "console"), "qr": ("mã QR", "QR code")}
 SHORTCUT_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
@@ -63,7 +66,11 @@ MAC_LOGS = Path.home() / "Library" / "Logs"
 MAC_APP_NAME = "iGam3 Screen.app"
 
 # The screen program and the web panel for the local network, as background services of this platform
-if WINDOWS:
+if STANDALONE:
+    from standalone import Service
+    SCREEN = Service("screen", "igam3_screen.py", "run")
+    WEB = Service("web", "web_panel.py", "--lan")
+elif WINDOWS:
     SCREEN = WindowsBackgroundTask("screen", "iGam3 Screen", VENV_PYTHONW, TOOLS / "igam3_screen.py", ["run"], APP)
     WEB = WindowsBackgroundTask("web", "iGam3 Screen web", VENV_PYTHONW, TOOLS / "web_panel.py", ["--lan"], ROOT)
 elif MACOS:
@@ -274,6 +281,8 @@ def take_over_screen():
 # ---------------------------------------------------------------- direct access to the screen
 
 def find_port():
+    if STANDALONE:
+        return str(load_config()[1]["config"]["COM_PORT"])
     from serial.tools.list_ports import comports
     for port in comports():
         if port.vid == USB_VID and port.pid == USB_PID:
@@ -289,6 +298,8 @@ def require_port():
                  tr("lệnh: lsusb", "the command: lsusb"))
         die(tr(f'không thấy màn hình USB 1a86:5722 (Turing/TURZX 3.5"). Kiểm tra bằng {where}',
                f'no USB screen 1a86:5722 found (Turing/TURZX 3.5"). Check with {where}'))
+    if STANDALONE and not os.access(port, os.R_OK | os.W_OK):
+        die(f"Check LXC device mapping and dialout permissions: {port}")
     if LINUX and not os.access(port, os.R_OK | os.W_OK):
         die(tr(f"chưa có quyền mở {port}. Chạy một lần: sudo {SETUP_ROOT}",
                f"no permission to open {port}. Run once: sudo {SETUP_ROOT}"))
@@ -553,6 +564,8 @@ def status_dict():
     telegram = screen_events.Telegram(TELEGRAM).config()
     telegram_saved = screen_events.Telegram(TELEGRAM).saved()
     return {
+        "standalone": STANDALONE,
+        "kuma": settings.get("kuma", {}),
         "name": display_name(settings),
         "platform": "windows" if WINDOWS else "macos" if MACOS else "linux",
         "language": i18n.LANG,
@@ -571,7 +584,7 @@ def status_dict():
         "blocks": [{"key": k, "label": label, "on": custom["blocks"][k]} for k, label in blocks.items()],
         "brightness": int(cfg["display"].get("BRIGHTNESS", 30)),
         "reverse": bool(cfg["display"].get("DISPLAY_REVERSE", False)),
-        "console": {"allowed": LINUX and os.access(CONSOLE_VCS, os.R_OK), "active_vt": _active_vt(),
+        "console": {"allowed": LINUX and not STANDALONE and os.access(CONSOLE_VCS, os.R_OK), "active_vt": _active_vt(),
                     "setup": str(SETUP_ROOT)},
         "ip": primary_ipv4(),
         "hostname": socket.gethostname(),
@@ -892,6 +905,8 @@ def cmd_status(args):
     dev = st["device"]
     if not dev["port"]:
         screen = tr("KHÔNG THẤY (USB 1a86:5722)", "NOT FOUND (USB 1a86:5722)")
+    elif STANDALONE and not dev["access"]:
+        screen = f"{dev['port']} (check LXC passthrough / dialout)"
     elif dev["access"]:
         screen = tr(f"{dev['port']} (có quyền truy cập)", f"{dev['port']} (accessible)")
     else:
@@ -959,7 +974,42 @@ def cmd_autostart(args):
     sys.exit(code)
 
 
+def cmd_doctor(_):
+    print("Standalone:", STANDALONE)
+    print("Screen:", SCREEN.state(), "Web:", WEB.state())
+    print("Serial:", require_port())
+    if load_settings().get("kuma"):
+        from uptime_kuma import fetch
+        try:
+            print("Kuma monitors:", len(fetch(load_settings()["kuma"]["url"])))
+        except Exception as exc:
+            die(str(exc))
+
+
+def cmd_kuma(args):
+    from uptime_kuma import fetch
+    try:
+        rows = fetch(args.url)
+    except Exception as exc:
+        die(str(exc))
+    print(f"Uptime Kuma: {len(rows)} monitors")
+    if args.test:
+        return
+    if args.rotate and not STANDALONE:
+        die("Rotation requires standalone mode")
+    settings = load_settings()
+    settings["kuma"] = dict(url=args.url.strip(), layout=args.layout, interval=args.interval,
+                            seconds=args.seconds, rotate=args.rotate)
+    settings["mode"] = "kuma"
+    save_settings(settings)
+    sys.exit(SCREEN.restart())
+
+
 def cmd_mode(args):
+    if args.mode == "kuma" and not load_settings().get("kuma"):
+        die("Configure first: igam3-screen kuma URL")
+    if args.mode == "console" and STANDALONE:
+        die("Console mode unavailable in standalone")
     if args.mode == "console" and not LINUX:
         die(tr("chế độ Dòng lệnh chỉ có trên Linux", "the console mode is Linux only"))
     settings = load_settings()
@@ -1032,7 +1082,10 @@ def cmd_orientation(args):
         save_theme_custom(custom)
     print(tr("Hướng bảng thông số: ", "Dashboard orientation: ") + orientation_name(custom["orientation"]))
     if args.orientation:
-        apply_dashboard_change()
+        if load_settings()["mode"] == "kuma":
+            restart_if_running()
+        else:
+            apply_dashboard_change()
     else:
         print(tr("Đổi: igam3-screen orientation portrait   (màn dựng đứng; bị ngược thì: igam3-screen rotate)",
                  "Change: igam3-screen orientation portrait   (screen standing upright; upside down: igam3-screen rotate)"))
@@ -1356,7 +1409,7 @@ def cmd_web(args):
             die(tr("cần đặt mật khẩu trước: igam3-screen web --password",
                    "set a password first: igam3-screen web --password"))
         stop_processes(matching_processes(TOOLS / "web_panel.py"))  # the local-only panel frees the port
-        if LINUX:
+        if LINUX and not STANDALONE:
             UNIT_DIR.mkdir(parents=True, exist_ok=True)
             (UNIT_DIR / WEB_SERVICE).write_text(LAN_UNIT, encoding="utf8")
             systemctl_user("daemon-reload")
@@ -1366,7 +1419,9 @@ def cmd_web(args):
                      "If Windows asks whether Python may use the network: allow it for Private networks."))
     elif args.lan == "off":
         WEB.set_autostart(False, now=True)
-        if LINUX:
+        if STANDALONE:
+            stop_processes(matching_processes(TOOLS / "web_panel.py", "--idle-exit"))
+        if LINUX and not STANDALONE:
             (UNIT_DIR / WEB_SERVICE).unlink(missing_ok=True)
             systemctl_user("daemon-reload")
     ip = primary_ipv4()
@@ -1388,7 +1443,7 @@ def cmd_logs(args):
                 print(f"--- {log} ---")
                 print("".join(log.read_text(encoding="utf8", errors="replace").splitlines(True)[-args.lines:]))
         return
-    if MACOS:
+    if MACOS or STANDALONE:
         logs = [str(log) for log in (SCREEN.log, WEB.log) if log.is_file()]
         if logs:
             os.execvp("tail", ["tail", "-n", str(args.lines), *(["-f"] if args.follow else []), *logs])
@@ -1412,6 +1467,10 @@ def cmd_init(args):
         wired.sort(key=lambda n: not (n in up and up[n].isup))
         is_lan, is_wifi, names = (lambda n: n in wired), (lambda n: n == wifi), [*wired, wifi]
     yaml, cfg = load_config()
+    if STANDALONE and args.port:
+        cfg["config"]["COM_PORT"] = args.port
+        cfg["display"]["USB_BULK"] = False
+        cfg["display"]["RESET_ON_STARTUP"] = False
     for key, matches in (("ETH", is_lan), ("WLO", is_wifi)):
         if not str(cfg["config"].get(key) or ""):
             cfg["config"][key] = next((n for n in names if matches(n)), "")
@@ -1539,8 +1598,11 @@ def start_monitor(control, settings):
     screen_events.Monitor(control, settings, screen_events.Telegram(TELEGRAM), RUNTIME, host).start()
 
 
-def cmd_run(_):
+def cmd_run(args):
     """Entry point of the background screen program: shows the main screen chosen in settings.yaml"""
+    if STANDALONE and not args.worker:
+        from standalone import supervise
+        return supervise(sys.modules[__name__])
     os.chdir(APP)
     # Language of the dashboard values (sensors_custom) and dates (babel)
     os.environ["IGAM3_LANG"] = i18n.LANG
@@ -1550,7 +1612,17 @@ def cmd_run(_):
     install_mirror(control)
     settings_cache = SettingsCache()
     settings = settings_cache()
+    if STANDALONE and args.worker:
+        settings = dict(settings, mode=os.environ["IGAM3_WORKER"])
     start_monitor(control, settings_cache)
+    if settings["mode"] == "kuma":
+        from kuma_screen import run
+        stop = service_stop_event()
+        lcd = open_lcd(load_theme_custom()["orientation"])
+        control.attach(lcd)
+        run(lcd, stop, settings["kuma"])
+        screen_events.finish(lcd, control)
+        return
     if settings["mode"] == "image":
         path = Path(str(settings["image"]))
         if path.is_file():
@@ -1613,7 +1685,7 @@ def cmd_run(_):
         return
     if WINDOWS:
         watch_stop_file("screen", stop_stats_now)
-    if MACOS:
+    if MACOS or STANDALONE:
         sys.modules["pystray"] = None  # background program: no "Turing System Monitor" icon in the menu bar
     from library import config as upstream_config  # the module main.py uses: adjust it before library.stats reads it
     follow_active_network(upstream_config.CONFIG_DATA)
@@ -1785,12 +1857,24 @@ def main():
     p.add_argument("--enable", action="store_true", help=tr("bật tự chạy và chạy ngay", "start at boot and now"))
     p = add("init", cmd_init, "(bộ cài dùng) dò card mạng, phần cứng và tạo theme iGam3 cho máy này",
             "(used by the installer) detect the network cards and hardware, build the iGam3 theme")
+    p.add_argument("--port", help="Standalone serial device")
     p.add_argument("--title", help=tr("chữ tiêu đề", "title text"))
     p.add_argument("--tag", help=tr("nhãn bên cạnh tiêu đề", "tag next to the title"))
     p.add_argument("--language", choices=["vi", "en", "auto"], help=tr("ngôn ngữ", "language"))
-    add("run", cmd_run, "(dùng nội bộ) chạy màn hình chính ở chế độ nền", "(internal) run the main screen in the background")
+    add("doctor", cmd_doctor, "Kiểm tra thiết bị và Kuma", "Check device and Kuma")
+    p = add("kuma", cmd_kuma, "Cấu hình trang Uptime Kuma", "Configure public Uptime Kuma page")
+    p.add_argument("url")
+    p.add_argument("--layout", choices=["auto", "overview", "list", "grid"], default="auto")
+    p.add_argument("--interval", type=int, choices=range(10, 3601), metavar="10-3600", default=30)
+    p.add_argument("--seconds", type=int, choices=range(2, 121), metavar="2-120", default=8)
+    p.add_argument("--rotate", action="store_true")
+    p.add_argument("--test", action="store_true")
+    p = add("run", cmd_run, "(dùng nội bộ) chạy màn hình chính ở chế độ nền", "(internal) run the main screen in the background")
 
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if STANDALONE and args.command in ("install", "shortcut"):
+        die("Desktop integration unavailable in standalone mode")
     if not args.command:
         parser.print_help()
         return

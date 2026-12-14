@@ -155,6 +155,8 @@ def internet_ok():
 
 def unit_state(unit):
     """State of a systemd unit: "active", "failed", "inactive", "not-found"...; "user:name.service" for user units"""
+    if os.getenv("IGAM3_STANDALONE"):
+        return "unknown"
     user = unit.startswith("user:")
     name = unit[5:] if user else unit
     try:
@@ -170,7 +172,7 @@ def unit_state(unit):
 
 def shutdown_kind():
     """"reboot" or "poweroff" while the whole system goes down, else None"""
-    if os.name == "nt":
+    if os.name == "nt" or os.getenv("IGAM3_STANDALONE"):
         return None
     try:
         jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend"], capture_output=True, text=True, timeout=3).stdout

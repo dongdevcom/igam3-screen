@@ -3,6 +3,17 @@
 # (macOS: the launchd agents, the command and the application).
 # Run: bash ~/igam3-screen/uninstall.sh
 set -uo pipefail
+if [[ -d "$(dirname "${BASH_SOURCE[0]}")/.standalone" ]]; then
+    cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+    set -e
+    ./igam3-screen web --lan off
+    ./igam3-screen stop
+    backup=".standalone-backup-$(date +%s)"
+    mv .standalone "$backup"
+    if [[ -f $backup/original.yaml ]]; then cp "$backup/original.yaml" app/config.yaml; fi
+    echo "Standalone stopped. Source, virtualenv and settings retained. Logs: $backup"
+    exit 0
+fi
 
 case "${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in vi*) VI=1 ;; *) VI=0 ;; esac
 if [[ "$(uname)" == "Darwin" && "$(defaults read -g AppleLanguages 2>/dev/null | sed -n 2p)" == *vi* ]]; then VI=1; fi
